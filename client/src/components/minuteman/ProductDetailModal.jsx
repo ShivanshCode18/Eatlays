@@ -1,36 +1,70 @@
-import { useState } from 'react';
-import { X, Plus, Minus, ShoppingBag, Check, AlertCircle, Sparkles, Package, MapPin } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { X, Plus, Minus, ShoppingBag } from 'lucide-react';
+import { lockScroll } from '../../utils/scrollLock';
+import { VegMark, SaveHeart } from '../common/CardBits';
+import {
+  PACKSHOT_FALLBACK,
+  cleanProductTitle,
+  formatRupeeClean,
+  getProductPricing,
+} from '../../utils/minutemanCatalogMeta';
 
-const formatPrice = (prod) => {
-  if (!prod) return '0';
-  if (prod.sellingPriceRupees) return prod.sellingPriceRupees;
-  // If sellingPrice is stored in paise (e.g. 2000)
-  if (prod.sellingPrice >= 100 && Number.isInteger(prod.sellingPrice)) {
-    return (prod.sellingPrice / 100).toFixed(2);
-  }
-  return Number(prod.sellingPrice).toFixed(2);
-};
+const ProductDetailModal = ({
+  product,
+  isOpen,
+  onClose,
+  onAddToCart,
+  onUpdateQty,
+  inCartQty = 0,
+  isSaved = false,
+  onToggleSave,
+  similarProducts = [],
+  onSelectProduct,
+}) => {
+  const [qtySelection, setQtySelection] = useState({ id: product?._id || null, qty: 1 });
+  const quantity = qtySelection.id === (product?._id || null) ? qtySelection.qty : 1;
+  const setQuantity = (updater) => {
+    const prodId = product?._id || null;
+    setQtySelection((prev) => {
+      const current = prev.id === prodId ? prev.qty : 1;
+      const next = typeof updater === 'function' ? updater(current) : updater;
+      return { id: prodId, qty: next };
+    });
+  };
 
-const ProductDetailModal = ({ product, isOpen, onClose, onAddToCart, destinationHubName }) => {
-  const [quantity, setQuantity] = useState(1);
+  // Body scroll lock & Escape dismissal
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (e) => e.key === 'Escape' && onClose();
+    const unlock = lockScroll();
+    document.addEventListener('keydown', onKey);
+    return () => {
+      unlock();
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [isOpen, onClose]);
 
   if (!isOpen || !product) return null;
 
   const availableStock = product.availableStock !== undefined ? product.availableStock : 0;
   const isOutOfStock = availableStock <= 0;
-  const isLowStock = availableStock > 0 && availableStock <= (product.lowStockThreshold || 5);
-  const maxAllowed = Math.max(1, availableStock);
+  const maxAddable = Math.max(1, availableStock - inCartQty);
+
+  const pricing = getProductPricing(product);
+  const title = cleanProductTitle(product.name, product.packageSize);
+
+  const eyebrowParts = [
+    product.brand,
+    product.subcategory || product.categoryId?.name,
+  ].filter(Boolean);
+  const packMeta = [product.packageSize, product.unit].filter(Boolean).join(' · ');
 
   const handleIncrement = () => {
-    if (quantity < maxAllowed) {
-      setQuantity((q) => q + 1);
-    }
+    if (quantity < maxAddable) setQuantity((q) => q + 1);
   };
 
   const handleDecrement = () => {
-    if (quantity > 1) {
-      setQuantity((q) => q - 1);
-    }
+    if (quantity > 1) setQuantity((q) => q - 1);
   };
 
   const handleAdd = () => {
@@ -39,153 +73,283 @@ const ProductDetailModal = ({ product, isOpen, onClose, onAddToCart, destination
     onClose();
   };
 
+  const lineSubtotalRupees = pricing.price * quantity;
+  const formattedLineSubtotal = Number.isInteger(lineSubtotalRupees)
+    ? String(lineSubtotalRupees)
+    : lineSubtotalRupees.toFixed(2);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
-      <div 
-        className="bg-[#101710] border border-[#263323] rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl relative text-[#F5F7F2] max-h-[90vh] flex flex-col"
+    <div
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="product-detail-title"
+    >
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="absolute inset-0 bg-[#141210]/40 backdrop-blur-[4px] animate-fade-in"
+      />
+
+      <div
+        className="relative bg-white rounded-t-[28px] sm:rounded-[28px] w-full sm:max-w-[496px] overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.04] text-[#1A1816] max-h-[92vh] flex flex-col animate-sheet-up"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Close Button */}
+        {/* Floating Close Button */}
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 z-10 p-2 rounded-full bg-[#151F15]/80 hover:bg-[#151F15] border border-[#263323] text-[#929B90] hover:text-[#F5F7F2] transition"
+          className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-white/90 backdrop-blur-md text-[#5C5650] hover:text-[#1A1816] hover:bg-white shadow-[0_2px_10px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.05] flex items-center justify-center transition-all focus-ring"
           aria-label="Close modal"
         >
-          <X className="w-5 h-5" />
+          <X className="w-4 h-4" strokeWidth={2.2} />
         </button>
 
-        {/* Modal Scrollable Body */}
-        <div className="overflow-y-auto p-6 space-y-6">
-          {/* Product Image & Badges */}
-          <div className="relative aspect-video sm:aspect-[4/3] rounded-2xl overflow-hidden bg-[#151F15] border border-[#263323] flex items-center justify-center">
+        <div className="overflow-y-auto overscroll-contain">
+          {/* Full-Bleed Product Visual */}
+          <div className="relative aspect-[4/3] w-full bg-[#F7F6F3] overflow-hidden">
             <img
-              src={product.image || 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=600'}
-              alt={product.name}
-              className="w-full h-full object-cover"
+              src={product.image || PACKSHOT_FALLBACK}
+              alt={title}
+              referrerPolicy="no-referrer"
+              className={`w-full h-full object-cover ${
+                isOutOfStock ? 'grayscale opacity-50' : ''
+              }`}
               onError={(e) => {
-                e.target.onerror = null;
-                e.target.src = 'https://images.unsplash.com/photo-1566478989037-eec170784d0b?w=600';
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = PACKSHOT_FALLBACK;
               }}
             />
 
-            {/* Stock Badge */}
-            <div className="absolute top-3 left-3">
-              {isOutOfStock ? (
-                <span className="px-3 py-1 rounded-full text-xs font-black uppercase bg-[#FF5555] text-white shadow-lg">
-                  Out of Stock
-                </span>
-              ) : isLowStock ? (
-                <span className="px-3 py-1 rounded-full text-xs font-black uppercase bg-[#FFB547] text-[#050705] shadow-lg">
-                  Only {availableStock} Left
-                </span>
-              ) : (
-                <span className="px-3 py-1 rounded-full text-xs font-black uppercase bg-[#151F15]/95 text-[#8FFF00] border border-[#8FFF00]/50 backdrop-blur-md shadow-lg">
-                  In Stock ({availableStock})
-                </span>
-              )}
-            </div>
-
-            {/* Hub indicator */}
-            {destinationHubName && (
-              <div className="absolute bottom-3 left-3 bg-[#050705]/90 border border-[#263323] px-2.5 py-1 rounded-xl text-[10px] text-[#B1B9AF] flex items-center gap-1.5 backdrop-blur-md">
-                <MapPin className="w-3 h-3 text-[#8FFF00]" />
-                <span>Stock at {destinationHubName}</span>
+            {/* Top-left badge: only Out of stock or Discount */}
+            {(isOutOfStock || (pricing.hasDiscount && pricing.discountPercent >= 5)) && (
+              <div className="absolute top-4 left-4 flex items-center gap-1.5">
+                {isOutOfStock && (
+                  <span className="px-3 py-1 rounded-full text-[11.5px] font-semibold bg-[#1A1816]/85 backdrop-blur-sm text-white">
+                    Out of stock
+                  </span>
+                )}
+                {!isOutOfStock && pricing.hasDiscount && pricing.discountPercent >= 5 && (
+                  <span className="px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-white/95 backdrop-blur-sm text-[#C81E2E] shadow-[0_2px_8px_rgba(0,0,0,0.06)] tabular-nums">
+                    {pricing.discountPercent}% OFF
+                  </span>
+                )}
               </div>
             )}
-          </div>
 
-          {/* Details */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#8FFF00] bg-[#151F15] px-2.5 py-1 rounded-lg border border-[#8FFF00]/20">
-                {product.categoryId?.name || 'Hostel Essential'}
-              </span>
-              {product.brand && (
-                <span className="text-xs font-semibold text-[#929B90]">
-                  Brand: <strong className="text-[#F5F7F2]">{product.brand}</strong>
-                </span>
+            {/* Quiet bottom overlay: Veg mark & Save */}
+            <div className="absolute bottom-3.5 left-4 right-4 flex items-center justify-between">
+              <div>
+                {typeof product.isVeg === 'boolean' && <VegMark isVeg={product.isVeg} />}
+              </div>
+
+              {onToggleSave && (
+                <SaveHeart
+                  saved={isSaved}
+                  onToggle={() => onToggleSave(product._id || product.id)}
+                  label={title}
+                />
               )}
             </div>
-
-            <h2 className="font-display font-black text-2xl text-[#F5F7F2] leading-tight">
-              {product.name}
-            </h2>
-
-            {product.packageSize && (
-              <p className="text-xs text-[#929B90] flex items-center gap-1.5">
-                <Package className="w-3.5 h-3.5 text-[#8FFF00]" />
-                <span>Package Size: <strong className="text-[#F5F7F2]">{product.packageSize}</strong></span>
-                {product.unit && <span className="text-[#929B90]">({product.unit})</span>}
-              </p>
-            )}
-
-            <p className="text-xs text-[#B1B9AF] leading-relaxed">
-              {product.description || 'Pre-packaged campus snack and personal care essential for hostel room delivery.'}
-            </p>
           </div>
 
-          {/* Price & Quantity Bar */}
-          <div className="pt-4 border-t border-[#263323] flex flex-col sm:flex-row items-center justify-between gap-4">
+          {/* Breathable Content Body */}
+          <div className="px-6 sm:px-7 pt-6 pb-7">
+            {/* Eyebrow, Title & Pack Size */}
             <div>
-              <span className="text-[10px] font-bold uppercase text-[#929B90] block">Price</span>
-              <div className="flex items-baseline gap-1">
-                <span className="font-display font-black text-3xl text-[#8FFF00]">
-                  ₹{formatPrice(product)}
-                </span>
-                <span className="text-xs text-[#929B90]">/ {product.unit || 'unit'}</span>
-              </div>
+              {eyebrowParts.length > 0 && (
+                <p className="text-[12.5px] font-medium text-[#8A837C] tracking-[0.01em]">
+                  {eyebrowParts.join(' · ')}
+                </p>
+              )}
+
+              <h2
+                id="product-detail-title"
+                className="mt-1 font-display font-semibold text-[23px] sm:text-[25px] text-[#1A1816] leading-[1.2] tracking-[-0.025em]"
+              >
+                {title}
+              </h2>
+
+              {packMeta && (
+                <p className="mt-1.5 text-[13.5px] font-medium text-[#7A736D]">
+                  {packMeta}
+                </p>
+              )}
+
+              {product.description && (
+                <p className="mt-4 text-[14px] text-[#66605A] leading-[1.6]">
+                  {product.description}
+                </p>
+              )}
             </div>
 
-            {/* Quantity Selector */}
-            {!isOutOfStock ? (
-              <div className="flex items-center gap-3 bg-[#151F15] border border-[#263323] rounded-2xl px-3 py-1.5">
-                <button
-                  type="button"
-                  onClick={handleDecrement}
-                  disabled={quantity <= 1}
-                  className="p-1.5 rounded-lg text-[#929B90] hover:text-[#FF5555] disabled:opacity-30 disabled:cursor-not-allowed transition"
-                  aria-label="Decrease quantity"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <span className="font-mono font-black text-base px-2 text-[#F5F7F2] min-w-[28px] text-center">
-                  {quantity}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleIncrement}
-                  disabled={quantity >= maxAllowed}
-                  className="p-1.5 rounded-lg text-[#929B90] hover:text-[#8FFF00] disabled:opacity-30 disabled:cursor-not-allowed transition"
-                  aria-label="Increase quantity"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
+            {/* Price & Quantity */}
+            <div className="mt-6 pt-5 border-t border-[#F1EFEA] flex items-center justify-between gap-4">
+              <div>
+                <div className="flex items-baseline gap-2">
+                  <span className="font-display font-semibold text-[26px] text-[#1A1816] tracking-[-0.02em] tabular-nums leading-none">
+                    ₹{pricing.priceFormatted}
+                  </span>
+                  {pricing.hasDiscount && (
+                    <span className="text-[14px] text-[#A09992] line-through tabular-nums">
+                      ₹{pricing.mrpFormatted}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <span className="text-[11.5px] text-[#9A938C]">Inclusive of all taxes</span>
+                  {pricing.hasDiscount && (
+                    <span className="text-[11.5px] font-medium text-[#16A34A]">
+                      Save ₹{pricing.savingsFormatted}
+                    </span>
+                  )}
+                </div>
               </div>
-            ) : (
-              <span className="text-xs font-bold text-[#FF5555]">Currently Unavailable</span>
+
+              {!isOutOfStock ? (
+                inCartQty > 0 && onUpdateQty ? (
+                  <div className="flex flex-col items-end gap-1">
+                    <span className="text-[11px] font-medium text-[#8A837C]">In your bag</span>
+                    <div className="inline-flex items-center h-10 rounded-full bg-[#E23744] text-white shadow-[0_4px_14px_rgba(226,55,68,0.24)]">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateQty(product._id, inCartQty - 1)}
+                        className="w-10 h-10 rounded-l-full flex items-center justify-center hover:bg-black/10 transition-colors focus-ring"
+                        aria-label="Decrease quantity in bag"
+                      >
+                        <Minus className="w-4 h-4" strokeWidth={2.4} />
+                      </button>
+                      <span className="min-w-[26px] text-center text-[15px] font-semibold tabular-nums">
+                        {inCartQty}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={inCartQty >= availableStock}
+                        onClick={() => onUpdateQty(product._id, inCartQty + 1)}
+                        className="w-10 h-10 rounded-r-full flex items-center justify-center hover:bg-black/10 transition-colors disabled:opacity-40 focus-ring"
+                        aria-label="Increase quantity in bag"
+                      >
+                        <Plus className="w-4 h-4" strokeWidth={2.4} />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center gap-1 bg-[#F7F6F3] rounded-full p-1">
+                    <button
+                      type="button"
+                      onClick={handleDecrement}
+                      disabled={quantity <= 1}
+                      className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-[#1A1816] hover:text-[#E23744] disabled:opacity-35 shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors focus-ring"
+                      aria-label="Decrease quantity"
+                    >
+                      <Minus className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    </button>
+                    <span className="font-semibold text-[14.5px] px-2 text-[#1A1816] min-w-[28px] text-center tabular-nums">
+                      {quantity}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleIncrement}
+                      disabled={quantity >= maxAddable}
+                      className="w-8 h-8 rounded-full bg-white flex items-center justify-center text-[#1A1816] hover:text-[#E23744] disabled:opacity-35 shadow-[0_1px_2px_rgba(0,0,0,0.06)] transition-colors focus-ring"
+                      aria-label="Increase quantity"
+                    >
+                      <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    </button>
+                  </div>
+                )
+              ) : (
+                <span className="text-[13px] font-medium text-[#8A837C]">Out of stock</span>
+              )}
+            </div>
+
+            {/* More in this aisle */}
+            {similarProducts.length > 0 && onSelectProduct && (
+              <div className="mt-6 pt-5 border-t border-[#F1EFEA]">
+                <p className="text-[12.5px] font-medium text-[#8A837C] mb-3.5">
+                  More in this aisle
+                </p>
+                <div className="grid grid-cols-3 gap-3.5">
+                  {similarProducts.slice(0, 3).map((item) => {
+                    const itemTitle = cleanProductTitle(item.name, item.packageSize);
+                    return (
+                      <button
+                        key={item._id}
+                        type="button"
+                        onClick={() => onSelectProduct(item)}
+                        className="group text-left rounded-2xl transition-opacity focus-ring"
+                      >
+                        <div className="aspect-square rounded-[16px] bg-[#F7F6F3] overflow-hidden">
+                          <img
+                            src={item.image || PACKSHOT_FALLBACK}
+                            alt={itemTitle}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = PACKSHOT_FALLBACK;
+                            }}
+                          />
+                        </div>
+                        <p className="mt-2 text-[12px] font-medium text-[#1A1816] group-hover:text-[#E23744] transition-colors line-clamp-1">
+                          {itemTitle}
+                        </p>
+                        <p className="mt-0.5 text-[12px] text-[#7A736D] tabular-nums">
+                          ₹{formatRupeeClean(item.sellingPrice)}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
         </div>
 
-        {/* Modal Footer */}
-        <div className="p-4 sm:p-6 bg-[#050705] border-t border-[#263323] flex items-center justify-between gap-4">
-          <div className="text-xs text-[#929B90]">
-            {!isOutOfStock ? (
-              <span>Subtotal: <strong className="text-[#8FFF00] font-mono text-sm">₹{(Number(formatPrice(product)) * quantity).toFixed(2)}</strong></span>
-            ) : (
-              <span>Restock arriving soon</span>
-            )}
-          </div>
+        {/* Sticky Modal Footer */}
+        <div className="px-6 sm:px-7 py-4 bg-white border-t border-[#F1EFEA] flex items-center justify-between gap-4 shrink-0">
+          {inCartQty > 0 ? (
+            <>
+              <div>
+                <span className="block text-[11px] font-medium text-[#8A837C]">Item total</span>
+                <strong className="text-[#1A1816] font-semibold tabular-nums text-[17px] leading-tight">
+                  ₹{formatRupeeClean(pricing.price * inCartQty)}
+                </strong>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="btn-primary h-11 px-7 text-[14px]"
+              >
+                Done
+              </button>
+            </>
+          ) : (
+            <>
+              <div>
+                {!isOutOfStock ? (
+                  <>
+                    <span className="block text-[11px] font-medium text-[#8A837C]">Subtotal</span>
+                    <strong className="text-[#1A1816] font-semibold tabular-nums text-[17px] leading-tight">
+                      ₹{formattedLineSubtotal}
+                    </strong>
+                  </>
+                ) : (
+                  <span className="text-[13px] text-[#8A837C]">Restock arriving soon</span>
+                )}
+              </div>
 
-          <button
-            type="button"
-            onClick={handleAdd}
-            disabled={isOutOfStock}
-            className="btn-lime px-6 py-3 rounded-xl font-black text-xs flex items-center gap-2 shadow-lg disabled:opacity-40 disabled:cursor-not-allowed hover:scale-105 transition-transform"
-          >
-            <ShoppingBag className="w-4 h-4" />
-            {isOutOfStock ? 'Out of Stock' : `Add ${quantity} to Bag`}
-          </button>
+              <button
+                type="button"
+                onClick={handleAdd}
+                disabled={isOutOfStock}
+                className="btn-primary h-11 px-6 text-[14px]"
+              >
+                <ShoppingBag className="w-4 h-4" strokeWidth={2.1} />
+                {isOutOfStock ? 'Out of stock' : `Add ${quantity} to bag`}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>
